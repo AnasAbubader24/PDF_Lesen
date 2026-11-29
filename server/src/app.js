@@ -12,7 +12,7 @@ import { aiConfigured, extractPDF, answerQuestion } from './ai.js';
 
 const approvalSchema = z.object({ revision: z.number().int(), proposalVersion: z.number().int(), indexes: z.array(z.number().int().nonnegative()).min(1).refine(x => new Set(x).size === x.length), user: z.string().trim().min(1).max(100) });
 const actionSchema = z.object({ revision: z.number().int(), user: z.string().trim().min(1).max(100) });
-const publicState = s => ({ ...s, bottlenecks: bottlenecks(s), aiConfigured: aiConfigured(), model: process.env.OPPER_MODEL || 'anthropic/claude-sonnet-4-5' });
+const publicState = s => ({ ...s, bottlenecks: bottlenecks(s), aiConfigured: aiConfigured() });
 function proposalById(s, id) { const p = s.proposals.find(x => x.id === id); if (!p) fail('PROPOSAL_NOT_FOUND', 404); return p; }
 function pending(p) { return p.rows.filter(x => !p.approvedIndexes.includes(x.index) && !p.rejectedIndexes.includes(x.index)); }
 function refreshStatus(p) { p.status = pending(p).length ? 'pending' : p.approvedIndexes.length ? 'applied' : 'rejected'; }
@@ -85,8 +85,9 @@ export function createApp(store = new Store(), options = {}) {
 
   function addProposal(data, metadata) {
     return store.transaction(s => {
-      const duplicate = s.proposals.find(p => p.hash === metadata.hash || (p.extracted.orderReference === data.orderReference && p.extracted.confirmationNumber === data.confirmationNumber));
+      const duplicate = s.proposals.find(p => p.hash === metadata.hash);
       if (duplicate) return { duplicate: true, proposal: duplicate };
+      if (s.proposals.some(p => p.extracted.orderReference === data.orderReference && p.extracted.confirmationNumber === data.confirmationNumber)) fail('CONFIRMATION_REVISION_CONFLICT', 409);
       const matched = matchConfirmation(s, data);
       const p = { id: randomUUID(), version: 1, baseRevision: s.revision, status: 'pending', createdAt: new Date().toISOString(), extracted: data,
         approvedIndexes: [], rejectedIndexes: [], ...metadata, ...matched };

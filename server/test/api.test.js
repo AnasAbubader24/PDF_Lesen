@@ -18,6 +18,7 @@ test('full approval, shortage resolution, fresh query and persistence workflow',
   const user = 'Test Clerk';
   try {
     const initial = (await call('/state')).data; assert.equal(initial.revision, 1);
+    assert.equal(Object.hasOwn(initial, 'model'), false, 'Public ERP state must not expose the AI model');
     let p = (await call('/demo/confirmation', {})).data.proposal;
     assert.equal((await call('/state')).data.orders[0].lines[0].price, 4.5);
     assert.equal((await call('/demo/confirmation', {})).data.duplicate, true);
@@ -46,6 +47,13 @@ test('full approval, shortage resolution, fresh query and persistence workflow',
     assert.ok((await call('/state')).data.events.some(e => e.type === 'CONFIRMATION_APPROVED' && e.details.approvedValues.length === 5));
     const pdf = await fetch(base + '/sample.pdf'); assert.equal(pdf.status, 200); assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
     const csrf = await fetch(base + '/demo/reset', { method: 'POST', headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' }, body: '{}' }); assert.equal(csrf.status, 403);
+    // Different document bytes with the same business identity must not silently return the old proposal.
+    store.transaction(s => { s.proposals[0].hash = 'different-document-hash'; });
+    const beforeConflict = store.get();
+    const conflict = await call('/demo/confirmation', {});
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.data.error, 'CONFIRMATION_REVISION_CONFLICT');
+    assert.deepEqual(store.get(), beforeConflict, 'Conflicting documents must not overwrite existing approvals');
   } finally {
     await new Promise(r => server.close(r)); store.close(); rmSync(dir, { recursive: true, force: true });
   }

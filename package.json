@@ -6,6 +6,7 @@
     "build": "npm run build -w web",
     "test": "npm test -w server",
     "test:ui": "node web/test/ui.mjs",
+    "test:pdfs": "node --env-file-if-exists=.env scripts/test-distinct-pdfs.mjs",
     "dev:api": "npm run dev -w server",
     "dev:web": "npm run dev -w web",
     "start": "npm start -w server"

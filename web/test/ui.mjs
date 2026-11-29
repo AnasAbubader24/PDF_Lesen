@@ -19,6 +19,8 @@ page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 try {
   await page.goto(base);
+  assert.doesNotMatch(await page.locator('body').innerText(), /opper|langchain|claude|anthropic/i);
+  assert.equal(await page.locator('.chat-header small').count(), 0, 'Chat header must not show a model label');
   await page.getByText('Demo ohne LLM', { exact: true }).click();
   await page.locator('.review-table tbody tr').first().waitFor();
   assert.equal(store.get().orders[0].lines[0].price, 4.5);
@@ -90,11 +92,52 @@ try {
   await page.locator('ui5-message-strip').filter({ hasText: 'Diese Bestätigung wurde bereits importiert.' }).waitFor();
   assert.equal(uploads, 1);
   assert.deepEqual(store.get(), beforeDrop);
+  await page.locator('.workspace-main').getByText('Aktualisieren', { exact: true }).waitFor();
+  await page.getByText('Auswahl ablehnen', { exact: true }).waitFor();
+  // A reviewed duplicate must explain why approval controls are no longer available.
+  await page.route('**/api/state', async route => {
+    const response = await route.fetch();
+    const data = await response.json(); data.aiConfigured = true;
+    data.proposals[0].status = 'applied';
+    data.proposals[0].approvedIndexes = data.proposals[0].rows.map(row => row.index);
+    await route.fulfill({ response, json: data });
+  });
+  await drop('drop-test.pdf');
+  await page.getByText('Diese Bestätigung wurde bereits vollständig geprüft.', { exact: false }).waitFor();
+  assert.equal(await page.getByText('Auswahl ablehnen', { exact: true }).count(), 0);
+  // A new PDF must replace the active reviewed document, not leave the old proposal selected.
+  await page.unroute('**/api/state');
+  await page.route('**/api/state', async route => {
+    const response = await route.fetch();
+    const data = await response.json(); data.aiConfigured = true;
+    await route.fulfill({ response, json: data });
+  });
+  await page.unroute('**/api/confirmations');
+  await page.route('**/api/confirmations', async route => {
+    const proposal = store.transaction(s => {
+      const p = structuredClone(s.proposals[0]);
+      p.id = 'new-upload'; p.status = 'pending'; p.version = 1; p.baseRevision = s.revision;
+      p.approvedIndexes = []; p.rejectedIndexes = [];
+      p.extracted.confirmationNumber = 'NEW-PDF-002';
+      p.fileName = 'new-confirmation.pdf'; p.fileId = 'new-document';
+      s.proposals.push(p); return p;
+    });
+    await route.fulfill({ json: { duplicate: false, proposal } });
+  });
+  await drop('new-confirmation.pdf');
+  await page.locator('.proposal-meta').getByText('new-confirmation.pdf', { exact: true }).waitFor();
+  assert.equal(await page.locator('.proposal-meta a').getAttribute('href'), '/api/files/new-document');
+  await page.locator('.workspace-main').getByText('Aktualisieren', { exact: true }).waitFor();
+  await page.getByText('Auswahl ablehnen', { exact: true }).waitFor();
+  // Restore the initial proposal for the remaining date checks.
+  await page.locator('.section-top ui5-select').click();
+  await page.getByRole('option', { name: store.get().proposals[0].extracted.confirmationNumber, exact: true }).click();
   await page.route('**/api/state', async route => {
     const response = await route.fetch();
     const data = await response.json(); data.aiConfigured = true;
     data.proposals[0].rows[1].current.shipDate = '2026-11-10';
     data.proposals[0].rows[1].proposed.shipDate = '2026-11-10';
+    data.proposals = [data.proposals[0]];
     await route.fulfill({ response, json: data });
   });
   await page.reload();
